@@ -1,0 +1,151 @@
+// Client-side only. Import only inside 'use client' components.
+import type { Meter } from './meter'
+import { barDurationSec, beatOffsetsInBar, loopDurationSec } from './meter'
+
+type BeatCallback = (beat: number) => void
+
+class AudioEngine {
+  private ready = false
+  private Tone: typeof import('tone') | null = null
+  private clickHi: import('tone').Synth | null = null
+  private clickLo: import('tone').Synth | null = null
+  private players = new Map<string, import('tone').Player>()
+  private repeatIds: number[] = []
+  private recorder: MediaRecorder | null = null
+  private chunks: Blob[] = []
+
+  async init() {
+    if (this.ready) return
+    const T = await import('tone')
+    this.Tone = T
+    await T.start()
+
+    const env = { attack: 0.001, decay: 0.06, sustain: 0, release: 0.04 }
+    this.clickHi = new T.Synth({ oscillator: { type: 'triangle' }, envelope: env }).toDestination()
+    this.clickHi.volume.value = -6
+    this.clickLo = new T.Synth({ oscillator: { type: 'triangle' }, envelope: env }).toDestination()
+    this.clickLo.volume.value = -14
+
+    this.ready = true
+  }
+
+  startLoop(bpm: number, meter: Meter, loopBars: number, onBeat: BeatCallback) {
+    const T = this.Tone
+    if (!T || !this.ready) return
+
+    const transport = T.getTransport()
+    transport.stop()
+    transport.cancel()
+    this.players.forEach((p) => p.stop())
+
+    transport.bpm.value = bpm
+
+    const barDur = barDurationSec(bpm, meter)
+    const loopDur = loopDurationSec(bpm, meter, loopBars)
+    const offsets = beatOffsetsInBar(bpm, meter)
+
+    transport.loop = true
+    transport.loopStart = 0
+    transport.loopEnd = loopDur
+
+    // Schedule a click + beat callback for every beat across all bars
+    for (let bar = 0; bar < loopBars; bar++) {
+      offsets.forEach((offset, beatIdx) => {
+        const t = bar * barDur + offset
+        const absoluteBeat = bar * meter.grouping.length + beatIdx
+        const isDown = bar === 0 && beatIdx === 0
+
+        transport.schedule((audioTime) => {
+          if (isDown) {
+            this.clickHi?.triggerAttackRelease('C5', '32n', audioTime)
+          } else {
+            this.clickLo?.triggerAttackRelease('G4', '32n', audioTime)
+          }
+          T.getDraw().schedule(() => onBeat(absoluteBeat), audioTime)
+        }, t)
+      })
+    }
+
+    // Re-schedule clips every loop
+    this.players.forEach((player, clipId) => {
+      const id = transport.scheduleRepeat(
+        (time) => { player.start(time) },
+        loopDur,
+        0
+      )
+      this.repeatIds.push(id)
+    })
+
+    transport.start()
+  }
+
+  stopLoop() {
+    const T = this.Tone
+    if (!T) return
+    const transport = T.getTransport()
+    transport.stop()
+    transport.cancel()
+    this.players.forEach((p) => p.stop())
+    this.repeatIds = []
+  }
+
+  async addClip(id: string, blobUrl: string, bpm: number, meter: Meter, loopBars: number) {
+    const T = this.Tone
+    if (!T || !this.ready) return
+
+    const existing = this.players.get(id)
+    if (existing) { existing.stop(); existing.dispose() }
+
+    const player = new T.Player({ loop: false }).toDestination()
+    await player.load(blobUrl)
+    this.players.set(id, player)
+
+    const loopDur = loopDurationSec(bpm, meter, loopBars)
+    const transport = T.getTransport()
+
+    if (transport.state === 'started') {
+      const id2 = transport.scheduleRepeat(
+        (time) => { player.start(time) },
+        loopDur,
+        0
+      )
+      this.repeatIds.push(id2)
+    }
+  }
+
+  removeClip(id: string) {
+    const p = this.players.get(id)
+    if (p) { p.stop(); p.dispose(); this.players.delete(id) }
+  }
+
+  setClipMuted(id: string, muted: boolean) {
+    const p = this.players.get(id)
+    if (p) p.mute = muted
+  }
+
+  async startRecording(onDone: (blob: Blob) => void): Promise<void> {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    this.chunks = []
+    const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/ogg'
+    this.recorder = new MediaRecorder(stream, { mimeType })
+    this.recorder.ondataavailable = (e) => { if (e.data.size > 0) this.chunks.push(e.data) }
+    this.recorder.onstop = () => {
+      const blob = new Blob(this.chunks, { type: mimeType })
+      onDone(blob)
+      stream.getTracks().forEach((t) => t.stop())
+    }
+    this.recorder.start()
+  }
+
+  stopRecording() {
+    if (this.recorder?.state === 'recording') this.recorder.stop()
+  }
+
+  updateBpm(bpm: number) {
+    if (this.Tone) this.Tone.getTransport().bpm.value = bpm
+  }
+
+  isReady() { return this.ready }
+}
+
+export const engine = new AudioEngine()

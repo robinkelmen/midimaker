@@ -44,7 +44,7 @@ export function DAW() {
   // Meter or loop-bar change while playing → restart loop with new structure
   useEffect(() => {
     if (transportState === 'playing') {
-      engine.startLoop(bpm, meter, loopBars, (beat) => setActiveBeat(beat))
+      void engine.startLoop(bpm, meter, loopBars, (beat) => setActiveBeat(beat))
     }
     // intentionally omit transportState and bpm — BPM has its own effect above
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -52,7 +52,7 @@ export function DAW() {
 
   const startLoop = useCallback(async () => {
     await engine.init()
-    engine.startLoop(bpm, meter, loopBars, (beat) => {
+    await engine.startLoop(bpm, meter, loopBars, (beat) => {
       setActiveBeat(beat)
     })
   }, [bpm, meter, loopBars, setActiveBeat])

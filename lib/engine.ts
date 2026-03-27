@@ -29,7 +29,7 @@ class AudioEngine {
     this.ready = true
   }
 
-  startLoop(bpm: number, meter: Meter, loopBars: number, onBeat: BeatCallback) {
+  async startLoop(bpm: number, meter: Meter, loopBars: number, onBeat: BeatCallback) {
     const T = this.Tone
     if (!T || !this.ready) return
 
@@ -37,6 +37,12 @@ class AudioEngine {
     transport.stop()
     transport.cancel()
     this.players.forEach((p) => p.stop())
+    this.repeatIds = []
+
+    // Let any in-flight Transport.schedule callbacks finish before rescheduling.
+    // Without this gap, callbacks from the cancelled schedule can still fire
+    // with an audioTime that conflicts with the new schedule's time-0 events.
+    await new Promise<void>((resolve) => setTimeout(resolve, 30))
 
     transport.bpm.value = bpm
 
@@ -56,10 +62,17 @@ class AudioEngine {
         const isDown = bar === 0 && beatIdx === 0
 
         transport.schedule((audioTime) => {
-          if (isDown) {
-            this.clickHi?.triggerAttackRelease('C5', '32n', audioTime)
-          } else {
-            this.clickLo?.triggerAttackRelease('G4', '32n', audioTime)
+          // Guard: WebAudio requires strictly increasing start times per synth.
+          // Stale callbacks from a cancelled schedule can still fire once —
+          // catching here prevents them from crashing the app.
+          try {
+            if (isDown) {
+              this.clickHi?.triggerAttackRelease('C5', '32n', audioTime)
+            } else {
+              this.clickLo?.triggerAttackRelease('G4', '32n', audioTime)
+            }
+          } catch {
+            // stale callback — safe to ignore
           }
           T.getDraw().schedule(() => onBeat(absoluteBeat), audioTime)
         }, t)
@@ -67,16 +80,20 @@ class AudioEngine {
     }
 
     // Re-schedule clips every loop
-    this.players.forEach((player, clipId) => {
+    this.players.forEach((player) => {
       const id = transport.scheduleRepeat(
-        (time) => { player.start(time) },
+        (time) => {
+          try { player.start(time) } catch { /* stale */ }
+        },
         loopDur,
         0
       )
       this.repeatIds.push(id)
     })
 
-    transport.start()
+    // '+0.05' start offset: transport position 0 maps to Tone.now() + 50ms,
+    // guaranteeing all time-0 events fire in the future, never at Tone.now().
+    transport.start('+0.05')
   }
 
   stopLoop() {

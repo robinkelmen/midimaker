@@ -34,6 +34,22 @@ export function DAW() {
     })
   }, [tracks])
 
+  // Real-time BPM sync — update tempo without restarting the loop
+  useEffect(() => {
+    if (transportState !== 'idle') {
+      engine.updateBpm(bpm)
+    }
+  }, [bpm, transportState])
+
+  // Meter or loop-bar change while playing → restart loop with new structure
+  useEffect(() => {
+    if (transportState === 'playing') {
+      engine.startLoop(bpm, meter, loopBars, (beat) => setActiveBeat(beat))
+    }
+    // intentionally omit transportState and bpm — BPM has its own effect above
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meter, loopBars])
+
   const startLoop = useCallback(async () => {
     await engine.init()
     engine.startLoop(bpm, meter, loopBars, (beat) => {

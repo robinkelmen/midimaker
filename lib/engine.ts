@@ -54,17 +54,17 @@ class AudioEngine {
     transport.loopStart = 0
     transport.loopEnd = loopDur
 
-    // Schedule a click + beat callback for every beat across all bars
+    // scheduleRepeat (not schedule) so each beat fires on every loop iteration.
+    // transport.schedule fires ONCE — it does not repeat when the transport loops.
+    // scheduleRepeat(callback, interval=loopDur, startOffset=t) fires at transport
+    // position t, then again at t + loopDur (= t after the wrap), and so on.
     for (let bar = 0; bar < loopBars; bar++) {
       offsets.forEach((offset, beatIdx) => {
         const t = bar * barDur + offset
         const absoluteBeat = bar * meter.grouping.length + beatIdx
         const isDown = bar === 0 && beatIdx === 0
 
-        transport.schedule((audioTime) => {
-          // Guard: WebAudio requires strictly increasing start times per synth.
-          // Stale callbacks from a cancelled schedule can still fire once —
-          // catching here prevents them from crashing the app.
+        transport.scheduleRepeat((audioTime) => {
           try {
             if (isDown) {
               this.clickHi?.triggerAttackRelease('C5', '32n', audioTime)
@@ -72,23 +72,20 @@ class AudioEngine {
               this.clickLo?.triggerAttackRelease('G4', '32n', audioTime)
             }
           } catch {
-            // stale callback — safe to ignore
+            // stale callback from a cancelled/restarted loop — safe to ignore
           }
           T.getDraw().schedule(() => onBeat(absoluteBeat), audioTime)
-        }, t)
+        }, loopDur, t)
       })
     }
 
-    // Re-schedule clips every loop
+    // Clips: also fire on every loop
     this.players.forEach((player) => {
-      const id = transport.scheduleRepeat(
-        (time) => {
-          try { player.start(time) } catch { /* stale */ }
-        },
+      transport.scheduleRepeat(
+        (time) => { try { player.start(time) } catch { /* stale */ } },
         loopDur,
         0
       )
-      this.repeatIds.push(id)
     })
 
     // '+0.05' start offset: transport position 0 maps to Tone.now() + 50ms,

@@ -123,6 +123,7 @@ export function DAW() {
 
       <MetronomeGrid
         grouping={meter.grouping}
+        denominator={meter.denominator}
         loopBars={loopBars}
         activeBeat={activeBeat}
       />

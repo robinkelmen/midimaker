@@ -20,11 +20,17 @@ class AudioEngine {
     this.Tone = T
     await T.start()
 
-    const env = { attack: 0.001, decay: 0.06, sustain: 0, release: 0.04 }
-    this.clickHi = new T.Synth({ oscillator: { type: 'triangle' }, envelope: env }).toDestination()
-    this.clickHi.volume.value = -6
-    this.clickLo = new T.Synth({ oscillator: { type: 'triangle' }, envelope: env }).toDestination()
-    this.clickLo.volume.value = -14
+    // Sine clicks: no odd harmonics, sounds clean and modern rather than
+    // old mechanical. Short decay keeps it crisp — the click body is gone
+    // before it colors the next note you're about to sing.
+    const hiEnv = { attack: 0.001, decay: 0.022, sustain: 0, release: 0.008 }
+    const loEnv = { attack: 0.001, decay: 0.016, sustain: 0, release: 0.006 }
+
+    this.clickHi = new T.Synth({ oscillator: { type: 'sine' }, envelope: hiEnv }).toDestination()
+    this.clickHi.volume.value = 2   // downbeat punches through clearly
+
+    this.clickLo = new T.Synth({ oscillator: { type: 'sine' }, envelope: loEnv }).toDestination()
+    this.clickLo.volume.value = -5  // off-beats present but not competing
 
     this.ready = true
   }
@@ -66,10 +72,11 @@ class AudioEngine {
 
         transport.scheduleRepeat((audioTime) => {
           try {
+            // A6 = 1760 Hz downbeat (bright, present), A5 = 880 Hz off-beats (warm, recedes)
             if (isDown) {
-              this.clickHi?.triggerAttackRelease('C5', '32n', audioTime)
+              this.clickHi?.triggerAttackRelease('A6', '32n', audioTime)
             } else {
-              this.clickLo?.triggerAttackRelease('G4', '32n', audioTime)
+              this.clickLo?.triggerAttackRelease('A5', '32n', audioTime)
             }
           } catch {
             // stale callback from a cancelled/restarted loop — safe to ignore
